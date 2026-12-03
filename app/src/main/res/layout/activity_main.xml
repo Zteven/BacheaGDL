@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="#F7F8FA">
+<View android:layout_width="match_parent" android:layout_height="3dp" android:background="#F5C618"/>
+<TextView android:id="@+id/brand" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="18dp" android:textSize="21sp" android:textStyle="bold" android:textColor="#202125"/>
+<FrameLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+<LinearLayout android:id="@+id/navigation" android:layout_width="match_parent" android:layout_height="64dp" android:orientation="horizontal" android:background="#FFFFFF"/>
+</LinearLayout>

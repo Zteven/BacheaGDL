@@ -1,0 +1,15 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed() { return request.auth != null; }
+  function admin() { return signed() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+  match /admins/{uid} { allow read: if signed() && request.auth.uid == uid; allow write: if false; }
+  match /reportes/{id} {
+   allow read: if signed();
+   allow create: if signed() && request.resource.data.uid == request.auth.uid && request.resource.data.estado == 'Reportado' && request.resource.data.foto.size() < 700000;
+   allow update: if signed() && ((resource.data.uid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['descripcion','actualizado'])) || (admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado','actualizado','historial']) && request.resource.data.estado in ['Reportado','En revisión','En atención','Resuelto']));
+   allow delete: if false;
+  }
+  match /usuarios/{uid} { allow read, write: if signed() && request.auth.uid == uid; }
+ }
+}
