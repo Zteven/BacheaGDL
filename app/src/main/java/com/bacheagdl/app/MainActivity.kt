@@ -361,14 +361,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun fecha(value: Long?) = if (value == null || value == 0L) "Pendiente" else SimpleDateFormat("dd MMM yyyy HH:mm", Locale("es", "MX")).format(Date(value))
-    private fun seguimiento(id: String) {
+    private fun seguimiento(id: String, desdeAdmin: Boolean = false) {
+        volverAdmin = desdeAdmin
         pantalla("Seguimiento", false); titulo("Seguimiento", "Reporte ${id.take(7)}")
         val detalle = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; body.addView(detalle)
-        boton("Volver a mis reportes") { reportes() }
+        boton(if (desdeAdmin) "Volver al panel" else "Volver a mis reportes") { if (desdeAdmin) panelAdmin() else reportes() }
         listener = db!!.collection("reportes").document(id).addSnapshotListener { doc, e ->
             if (e != null) { error(e); return@addSnapshotListener }; if (doc == null || !doc.exists()) return@addSnapshotListener
             detalle.removeAllViews(); val r = doc.toObject(Reporte::class.java) ?: return@addSnapshotListener
             texto(r.ubicacion, 20, true, parent = detalle); texto(r.descripcion, parent = detalle)
+            if (desdeAdmin) texto("GPS: ${r.latitud}, ${r.longitud}", 13, false, gris, detalle)
             try { val bytes = Base64.decode(r.foto, Base64.DEFAULT); val image = ImageView(this).apply { setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)); scaleType = ImageView.ScaleType.FIT_CENTER }; detalle.addView(image, LinearLayout.LayoutParams(-1, dp(150))) } catch (_: Exception) { }
             texto("Estado actual: ${r.estado}", 20, true, parent = detalle); texto("Actualizado: ${fecha(r.actualizado)}", parent = detalle); espacio(detalle)
             texto("Historial del reporte", 18, true, parent = detalle)
@@ -379,7 +381,7 @@ class MainActivity : AppCompatActivity() {
                 AlertDialog.Builder(this).setTitle("Modificar reporte").setView(edit).setNegativeButton("Cancelar", null).setPositiveButton("Guardar") { _, _ -> if (edit.text.isNotBlank()) doc.reference.update(mapOf("descripcion" to edit.text.toString().trim(), "actualizado" to System.currentTimeMillis())).addOnFailureListener { error(it) } }.show()
             }
             db!!.collection("admins").document(auth!!.currentUser!!.uid).get().addOnSuccessListener { admin ->
-                if (admin.exists() && screen == "Seguimiento" && actual in 0..2) boton("Avanzar a ${estados[actual+1]}", detalle) {
+                if (admin.exists() && screen == "Seguimiento" && detalle.parent === body && actual in 0..2) boton("Avanzar a ${estados[actual+1]}", detalle) {
                     val next = estados[actual+1]; val now = System.currentTimeMillis(); doc.reference.update(mapOf("estado" to next, "actualizado" to now, "historial.$next" to now)).addOnFailureListener { error(it) }
                 }
             }
@@ -403,6 +405,58 @@ class MainActivity : AppCompatActivity() {
             }; m.invalidate()
         }
     }
+    private var volverAdmin = false
+    private fun panelAdmin(filtro: String = "Todos") {
+        pantalla("Admin", false)
+        titulo("Panel de administrador", "Revisa y atiende los reportes de los ciudadanos.")
+        boton("Volver al perfil", color = Color.WHITE) { perfil() }
+        val uid = auth?.currentUser?.uid ?: return
+        val contenedor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(contenedor)
+        db!!.collection("admins").document(uid).get(Source.SERVER).addOnSuccessListener { admin ->
+            if (screen != "Admin" || body !== contenedor.parent || auth?.currentUser?.uid != uid) return@addOnSuccessListener
+            if (!admin.exists()) { aviso("No tienes permisos de administrador"); perfil(); return@addOnSuccessListener }
+            val resumen = TextView(this).apply { textSize = 16f; setTextColor(negro); setPadding(dp(12), dp(12), dp(12), dp(12)); background = fondo(claro) }
+            contenedor.addView(resumen, LinearLayout.LayoutParams(-1, -2))
+            espacio(contenedor)
+            texto("Filtrar por estado", 14, true, parent = contenedor)
+            val opciones = listOf("Todos") + estados
+            val selector = Spinner(this)
+            selector.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opciones)
+            selector.setSelection(opciones.indexOf(filtro).coerceAtLeast(0))
+            contenedor.addView(selector, LinearLayout.LayoutParams(-1, dp(48)))
+            espacio(contenedor)
+            val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            contenedor.addView(lista)
+            var documentos = emptyList<DocumentSnapshot>()
+            fun mostrar() {
+                lista.removeAllViews()
+                val elegido = selector.selectedItem?.toString() ?: "Todos"
+                val visibles = documentos.filter { elegido == "Todos" || it.getString("estado") == elegido }
+                if (visibles.isEmpty()) texto("No hay reportes para mostrar.", parent = lista)
+                visibles.forEach { doc ->
+                    val tarjeta = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = fondo(Color.WHITE); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+                    texto(doc.getString("ubicacion") ?: "Bache", 18, true, parent = tarjeta)
+                    texto("Registro ${doc.id.take(7)} · ${fecha(doc.getLong("fecha"))}", 12, false, gris, tarjeta)
+                    val estado = doc.getString("estado") ?: "Reportado"
+                    texto(estado, 14, true, if (estado == "Resuelto") verde else negro, tarjeta)
+                    boton("Revisar reporte", tarjeta) { seguimiento(doc.id, true) }
+                    lista.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+                }
+            }
+            selector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { mostrar() }
+                override fun onNothingSelected(parent: AdapterView<*>?) { }
+            }
+            listener = db!!.collection("reportes").addSnapshotListener { snap, e ->
+                if (e != null) { error(e); return@addSnapshotListener }
+                if (screen != "Admin" || body !== contenedor.parent) return@addSnapshotListener
+                documentos = snap?.documents.orEmpty().sortedByDescending { it.getLong("fecha") ?: 0L }
+                resumen.text = estados.joinToString("\n") { estado -> "$estado: ${documentos.count { it.getString("estado") == estado }}" }
+                mostrar()
+            }
+        }.addOnFailureListener { error(it) }
+    }
     private fun perfil() {
         pantalla("Perfil"); titulo("Mi perfil", "Administra los datos de tu cuenta.")
         val user = auth!!.currentUser!!; val card = tarjeta()
@@ -416,6 +470,17 @@ class MainActivity : AppCompatActivity() {
         val nombre = texto(user.displayName ?: "Usuario ciudadano", 20, true, parent = card)
         nombre.gravity = Gravity.CENTER
         texto(user.email ?: "", 13, false, gris, card).gravity = Gravity.CENTER
+        val rol = texto("Consultando perfil…", 14, true, gris, card)
+        rol.gravity = Gravity.CENTER
+        val acceso = boton("Administrar reportes", card) { panelAdmin() }
+        acceso.visibility = View.GONE
+        db!!.collection("admins").document(user.uid).get(Source.SERVER).addOnSuccessListener { admin ->
+            if (screen == "Perfil" && card.parent === body && auth?.currentUser?.uid == user.uid) {
+                rol.text = if (admin.exists()) "Administrador" else "Ciudadano"
+                rol.setTextColor(if (admin.exists()) verde else gris)
+                acceso.visibility = if (admin.exists()) View.VISIBLE else View.GONE
+            }
+        }.addOnFailureListener { rol.text = "No se pudo verificar el perfil" }
         boton("Datos personales", color = Color.WHITE) {
             val edit = EditText(this).apply { setText(user.displayName ?: "") }
             AlertDialog.Builder(this).setTitle("Cambiar nombre").setView(edit).setNegativeButton("Cancelar", null).setPositiveButton("Guardar") { _, _ ->
@@ -446,5 +511,5 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() { super.onResume(); map?.onResume() }
     override fun onPause() { map?.onPause(); super.onPause() }
     override fun onDestroy() { listener?.remove(); statusListener?.remove(); map?.onDetach(); super.onDestroy() }
-    @Deprecated("Deprecated in Java") override fun onBackPressed() { when (screen) { "Nuevo", "Mapa", "Reportes", "Perfil" -> inicio(); "Seguimiento" -> reportes(); "Login" -> bienvenida(); else -> super.onBackPressed() } }
+    @Deprecated("Deprecated in Java") override fun onBackPressed() { when (screen) { "Nuevo", "Mapa", "Reportes", "Perfil" -> inicio(); "Admin" -> perfil(); "Seguimiento" -> if (volverAdmin) panelAdmin() else reportes(); "Login" -> bienvenida(); else -> super.onBackPressed() } }
 }
